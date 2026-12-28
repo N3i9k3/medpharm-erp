@@ -1,134 +1,143 @@
-# EduBlitz Medical B2B ERP System
+# MedPharm ERP: Cloud Deployment on AWS with Docker
 
-A production-grade **Medical Domain B2B ERP** for hospitals, distributors, and administrators. The stack is **three Spring Boot microservices**, a **React (Vite)** SPA, and **MongoDB** (Atlas or self-hosted).
+A medical-domain B2B ERP (React frontend, three Spring Boot microservices, MongoDB Atlas) that I deployed on AWS in two ways: directly on servers, then with containers.
 
-## Architecture Overview
+> **Credit:** the application source code is from [shubhamkalsait/medpharm-erp](https://github.com/shubhamkalsait/medpharm-erp). My work is the cloud deployment, containerisation and documentation described here.
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        CloudFront CDN                           │
-│                    (React Frontend via S3)                      │
-└──────────────────────────┬──────────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────────┐
-│              AWS ALB Ingress Controller (EKS)                   │
-└──────┬─────────────────────┬──────────────────────┬─────────────┘
-       │                     │                      │
-┌──────▼──────┐    ┌─────────▼────────┐   ┌────────▼────────┐
-│ user-service│    │ product-service  │   │  order-service  │
-│  Port: 8081 │    │   Port: 8082     │   │   Port: 8083    │
-│             │    │                  │   │                 │
-│ Auth / JWT  │    │ Catalog / Stock  │   │ Order lifecycle │
-│ Roles/Orgs  │    │ Batches / Reserve│   │ (+ product API) │
-└──────┬──────┘    └─────────┬────────┘   └────────┬────────┘
-       │                     │                      │
-┌──────▼─────────────────────▼──────────────────────▼─────────────┐
-│                     MongoDB Atlas (or local)                      │
-│   users_db          products_db            orders_db             │
-└───────────────────────────────────────────────────────────────────┘
+## Architecture (Docker deployment)
+
+```mermaid
+flowchart LR
+    B[Browser] -->|port 80| F[frontend: Nginx + React]
+    B -->|8081| U[user-service]
+    B -->|8082| P[product-service]
+    B -->|8083| O[order-service]
+    O --> U
+    O --> P
+    U --> DB[(MongoDB Atlas)]
+    P --> DB
+    O --> DB
 ```
 
-## Tech Stack
+All four containers run on one EC2 instance.
 
-| Layer        | Technology                                      |
-|--------------|-------------------------------------------------|
-| Frontend     | React 18 + Vite + TailwindCSS + TanStack Query  |
-| Backend      | Spring Boot 3.x (3 microservices)               |
-| Database     | MongoDB (Atlas recommended)                     |
-| Auth         | JWT (HMAC-SHA256 / HS256), shared secret        |
-| Cloud        | AWS (EKS, S3, CloudFront, Route53) — optional   |
-| IaC          | Terraform (modular)                             |
-| CI/CD        | Jenkins (see `jenkins/`)                        |
-| Containers   | Docker + Kubernetes manifests in `k8s/`        |
-| API Docs     | Swagger / OpenAPI 3.0 per service               |
+## Tools used and why
 
-## Domain Highlights
-
-- **Catalog**: Active products only appear in hospital/distributor listings; soft-deleted products free their **SKU** for reuse.
-- **Inventory**: Stock is tracked per **product + warehouse + batch** (`POST /products/inventory`). **Available** (sellable) = stored quantity minus reserved.
-- **Orders**: Hospitals place orders; **distributors** (or admins) **approve** only when enough sellable stock exists — approval calls product-service to **reserve** stock (multi-batch allocation). Distributors only act on orders assigned to their **organization ID**.
-- **Admin UI**: Organization **MongoDB IDs** are listed under **Organizations** for integration and user registration.
+| Tool | Why it was used |
+|---|---|
+| React + Vite | Builds the user interface |
+| Spring Boot (Java 21) | Runs the three backend services |
+| Maven | Downloads libraries and builds `.jar` files |
+| MongoDB Atlas | Managed database, one database per service |
+| Amazon EC2 | Virtual server for the application |
+| Amazon S3 | Static website hosting (first deployment) |
+| Docker | Packages each service with what it needs to run |
+| Nginx | Serves the built React files in a container |
+| Docker Hub, Amazon ECR | Store the images |
+| IAM role | Lets EC2 push to ECR without saved access keys |
 
 ## Services
 
-| Service         | Port | Responsibilities |
-|-----------------|------|------------------|
-| user-service    | 8081 | Auth, JWT, users, organizations, audit hooks |
-| product-service | 8082 | Products, inventory batches, reserve/release APIs |
-| order-service   | 8083 | Orders; calls product-service over HTTP with forwarded JWT |
+| Service | Port | Database |
+|---|---|---|
+| user-service | 8081 | `users_db` |
+| product-service | 8082 | `products_db` |
+| order-service | 8083 | `orders_db` |
+| frontend | 80 | none |
 
-## Roles
-
-| Role        | Access |
-|-------------|--------|
-| ADMIN       | Organizations, all products/inventory (scoped APIs), all orders |
-| DISTRIBUTOR | Own catalog & stock batches, incoming orders for own org |
-| HOSPITAL    | Browse catalog, create/track own org’s orders |
-
-## Project Structure
-
-```
-├── frontend/           # React + Vite (HashRouter for static hosting)
-├── user-service/
-├── product-service/
-├── order-service/
-├── docker/
-├── k8s/
-├── terraform/
-├── jenkins/
-└── docs/               # Deployment & architecture guides
-```
-
-## Documentation
-
-| Document | Description |
-|----------|-------------|
-| [docs/README.md](docs/README.md) | Index of all guides |
-| [docs/MANUAL_DEPLOYMENT.md](docs/MANUAL_DEPLOYMENT.md) | Run services locally without Docker |
-| [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md) | Docker Compose |
-| [docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md) | Kubernetes / EKS |
-| [docs/TERRAFORM_DEPLOYMENT.md](docs/TERRAFORM_DEPLOYMENT.md) | AWS infrastructure |
-| [docs/JENKINS_DEPLOYMENT.md](docs/JENKINS_DEPLOYMENT.md) | CI/CD pipelines |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Service boundaries & data flows |
-
-## Quick Start
-
-1. **Local (no Docker):** [MANUAL_DEPLOYMENT.md](docs/MANUAL_DEPLOYMENT.md) — use app URLs with `/#/` (HashRouter), e.g. `http://localhost:5173/#/login`.
-2. **Docker Compose ([DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md)):** runs **user, product, and order** APIs only; uses **MongoDB Atlas** via `.env`; the **frontend is deployed separately** (S3 + CloudFront).
-3. **Kubernetes:** [KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md)
-4. **Terraform (AWS):** [TERRAFORM_DEPLOYMENT.md](docs/TERRAFORM_DEPLOYMENT.md)
+Health check for each backend service: `http://<EC2-IP>:<PORT>/api/v1/actuator/health`
 
 ## Prerequisites
 
-- Java 17+
-- Node.js 18+
-- Docker & Docker Compose (optional)
-- MongoDB 6+ (or Atlas)
-- **Same `JWT_SECRET` (Base64-encoded key bytes)** on every service that validates JWTs — see each service’s `.env.example`.
+- AWS account and a MongoDB Atlas cluster
+- Ubuntu 24.04 EC2 instance (4 GB RAM used here)
+- Security group: 22, 80 and 8081-8083
+- EC2 public IP added to the Atlas IP access list
 
-## Environment Variables
+## Configuration
 
-Copy `.env.example` → `.env` in each service and in `frontend` (e.g. `.env.local`). Never commit real secrets.
+No real credentials are stored in this repository. Before building:
 
-## Security Notes
+1. In each service's `src/main/resources/application.yml`, replace `<db_user>`, `<db_password>` and `<cluster-host>`.
+2. In `frontend/.env.production`, replace `YOUR_EC2_IP`.
 
-- APIs are authenticated with Bearer JWT except documented public auth routes.
-- **order-service → product-service** uses HTTP + forwarded JWT (no direct DB access across services).
-- Use Kubernetes Secrets / AWS Secrets Manager in production.
-- Jenkins pipelines may run **SonarCloud** and **Trivy** when credentials are configured (`jenkins/`).
+## Deployment 1: EC2 and S3
 
-## Development
+1. Install the tools: `apt install openjdk-21-jdk maven nodejs npm -y`
+2. In each service folder: `mvn clean package -DskipTests`
+3. Run each service: `nohup java -jar target/<service>-1.0.0.jar > service.log 2>&1 &`
+4. In `frontend`: `npm install && npm run build`
+5. Create an S3 bucket, enable static website hosting and allow public read.
+6. Upload: `aws s3 sync dist/ s3://<bucket-name>/`
+
+## Deployment 2: Docker
+
+### 1. Install Docker
 
 ```bash
-# Frontend
-cd frontend && npm install && npm run dev
-npm run lint && npm run build   # ESLint config: .eslintrc.cjs
-
-# Each backend
-cd user-service && mvn clean compile
+apt update
+apt install docker.io openjdk-21-jdk maven -y
+systemctl enable --now docker
 ```
 
-## License
+### 2. Build and run user and product services
 
-Proprietary — **Edublitz — Powered by Greamio Technologies Pvt Ltd.**  
-See the [LICENSE](LICENSE) file for the full notice. All rights reserved.
+```bash
+for s in user product; do
+  (cd $s-service && mvn clean package -DskipTests && docker build -t $s-service .)
+done
+docker run -d -p 8081:8081 --name user-app user-service
+docker run -d -p 8082:8082 --name product-app product-service
+```
+
+### 3. Run the order service
+
+It calls the other two, so pass their container addresses:
+
+```bash
+(cd order-service && mvn clean package -DskipTests && docker build -t order-service .)
+docker inspect -f '{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' user-app product-app
+docker run -d -p 8083:8083 --name order-app \
+  -e USER_SERVICE_URL=http://<user-container-ip>:8081/api/v1 \
+  -e PRODUCT_SERVICE_URL=http://<product-container-ip>:8082/api/v1 \
+  order-service
+```
+
+### 4. Frontend (multistage build)
+
+```bash
+docker build -t frontend ./frontend
+docker run -d -p 80:80 --name frontend-app frontend
+```
+
+### 5. Push to a registry
+
+```bash
+# Docker Hub (private repository)
+docker login -u <dockerhub-user>
+docker tag user-service <dockerhub-user>/<repo>:user
+docker push <dockerhub-user>/<repo>:user
+
+# Amazon ECR
+ECR=<account-id>.dkr.ecr.<region>.amazonaws.com
+aws ecr get-login-password --region <region> | docker login --username AWS --password-stdin $ECR
+docker tag user-service $ECR/<ecr-repo>:latest
+docker push $ECR/<ecr-repo>:latest
+```
+
+Repeat the tag and push commands for the other images.
+
+## Problems I solved
+
+| Problem | Cause | Solution |
+|---|---|---|
+| `ERR_CONNECTION_REFUSED` on login | user-service was not running | Restarted services with `nohup` |
+| Project folder not found | Logged in as `ubuntu`, not `root` | Switched with `sudo -i` |
+| AWS CLI install denied | No admin rights | Installed as root |
+
+## Limitations and next steps
+
+- Images built with credentials in `application.yml` contain them. Pass `MONGODB_URI` at runtime instead.
+- Use a Docker network or Docker Compose instead of container IPs.
+- Add HTTPS, change the default admin password and restrict open ports.
+- Automate builds and deployment with CI/CD.
